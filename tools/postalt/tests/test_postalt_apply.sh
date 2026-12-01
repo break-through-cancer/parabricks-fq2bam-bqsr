@@ -72,6 +72,22 @@ cp reads.bam stale.bam; samtools view -b -o other.bam -f 2048 reads.bam; samtool
 postalt_apply --in stale.bam --ref "$HERE/fixtures/ref.fa" --alt "$HERE/fixtures/ref.alt" --out stale --fmt bam --threads 2 --mem-gb 2 2> stale.err
 samtools view stale.bam | sort > got_stale.sam
 if ! diff -u "$HERE/fixtures/expected.sam" got_stale.sam; then echo "FAIL: a stale index beside the input changed the output" >&2; fail=1; fi
+# Position ranges: contigs longer than the chunk are cut into ranges, and 50 bp reads straddle some boundaries.
+# The output must not depend on where the cuts fall or on the thread count.
+for chunk in 37 60 97 143 300; do
+  for t in 2 5; do
+    POSTALT_CHUNK_BP=$chunk postalt_apply --in reads.bam --ref "$HERE/fixtures/ref.fa" --alt "$HERE/fixtures/ref.alt" --out "chunk_${chunk}_$t" --fmt bam --threads $t --mem-gb 2 2> "chunk_${chunk}_$t.err"
+    samtools quickcheck "chunk_${chunk}_$t.bam"
+    samtools view "chunk_${chunk}_$t.bam" | sort > "got_chunk_${chunk}_$t.sam"
+    if ! diff -u "$HERE/fixtures/expected.sam" "got_chunk_${chunk}_$t.sam"; then echo "FAIL: output differs with chunk $chunk and $t threads" >&2; fail=1; fi
+    [ "$(samtools view "chunk_${chunk}_$t.bam" | md5sum)" = "$(samtools view out.bam | md5sum)" ] || { echo "FAIL: record order differs with chunk $chunk and $t threads" >&2; fail=1; }
+  done
+done
+grep -q 'split slice' chunk_37_2.err || { echo "FAIL: no per-slice timing lines" >&2; fail=1; }
+[ "$(grep -c 'split slice' chunk_37_2.err)" -gt "$(grep -c 'split slice' chunk_300_2.err)" ] || { echo "FAIL: a smaller chunk did not make more slices" >&2; fail=1; }
+# A range slice that loses a record must stop the run, just as a whole-contig slice does.
+if PATH="$PWD/shim:$PATH" DROP_AT=split POSTALT_CHUNK_BP=60 postalt_apply --in reads.bam --ref "$HERE/fixtures/ref.fa" --alt "$HERE/fixtures/ref.alt" --out drop_range --fmt bam --threads 2 --mem-gb 2 2> drop_range.err; then echo "FAIL: a record dropped in a range slice was accepted" >&2; fail=1; fi
+grep -q 'ERROR: ' drop_range.err || { echo "FAIL: no count error for a range slice" >&2; fail=1; }
 # An .alt contig class the selector does not know must stop the run.
 printf 'chrT_hap1\t0\tchrT\t1\t60\t10M\t*\t0\t0\t*\t*\n' > bad.alt
 if postalt_apply --in reads.bam --ref "$HERE/fixtures/ref.fa" --alt bad.alt --out bad --threads 2 --mem-gb 2 2> bad.err; then echo "FAIL: unknown ALT class accepted" >&2; fail=1; fi

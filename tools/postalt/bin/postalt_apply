@@ -39,41 +39,74 @@ SRC="$IN##idx##$W/input.idx"
 samtools idxstats "$SRC" > "$W/idxstats.in"
 IN_TOTAL=$(awk -F'\t' '{ n += $3 + $4 } END { printf "%.0f\n", n }' "$W/idxstats.in")
 
-samtools view -H "$IN" | awk -F'\t' -v OFS='\t' -v T="$T" '
+# Runs of whole small contigs share a slice; a contig longer than one chunk is cut into position ranges of equal width, so no
+# single contig sets the pace. A record belongs to the slice holding its start position, so the slices partition the records.
+# slice.N.pos holds the filter that keeps a range slice to the records starting inside it (empty for whole contigs), and
+# contig_slice.map lists "contig first-pos last-pos slice" for routing the postalt records.
+samtools view -H "$IN" | awk -F'\t' -v OFS='\t' -v T="$T" -v C="${POSTALT_CHUNK_BP:-0}" -v W="$W" '
+  function base(k) { return sprintf("%s/slice.%04d", W, k) }
   $1 == "@SQ" { for (i = 2; i <= NF; i++) { if ($i ~ /^SN:/) n = substr($i, 4); if ($i ~ /^LN:/) l = substr($i, 4) } name[++c] = n; len[c] = l; total += l }
   END {
-    target = total / (2 * T); s = 0; acc = 0
+    chunk = (C > 0) ? C : total / (4 * T); if (chunk < 1) chunk = 1
+    s = 0; acc = 0
     for (i = 1; i <= c; i++) {
-      printf "%s\t0\t%s\n", name[i], len[i] > sprintf("'"$W"'/slice.%04d.bed", s)
-      acc += len[i]
-      if (acc >= target) { close(sprintf("'"$W"'/slice.%04d.bed", s)); s++; acc = 0 }
+      k = int((len[i] + chunk - 1) / chunk)
+      if (k > 1) {
+        if (acc > 0) { close(base(s) ".bed"); s++; acc = 0 }
+        w = int((len[i] + k - 1) / k)
+        for (j = 0; j < k; j++) {
+          lo = j * w; hi = (j == k - 1) ? len[i] : (j + 1) * w
+          printf "%s\t%d\t%d\n", name[i], lo, hi > (base(s) ".bed"); close(base(s) ".bed")
+          expr = (j == 0) ? sprintf("pos <= %d", hi) : (j == k - 1) ? sprintf("pos >= %d", lo + 1) : sprintf("pos >= %d && pos <= %d", lo + 1, hi)
+          print expr > (base(s) ".pos"); close(base(s) ".pos")
+          printf "%s\t%d\t%d\t%04d\n", name[i], (j == 0) ? 0 : lo + 1, (j == k - 1) ? 2147483647 : hi, s > (W "/contig_slice.map")
+          s++
+        }
+      } else {
+        printf "%s\t0\t%s\n", name[i], len[i] > (base(s) ".bed")
+        printf "%s\t0\t2147483647\t%04d\n", name[i], s > (W "/contig_slice.map")
+        acc += len[i]
+        if (acc >= chunk) { close(base(s) ".bed"); s++; acc = 0 }
+      }
     }
   }'
+for b in "$W"/slice.*.bed; do [ -e "${b%.bed}.pos" ] || : > "${b%.bed}.pos"; done
 ls "$W"/slice.*.bed > "$W/slices.txt"
 # Reads with no reference position follow the last contig in a coordinate-sorted file.
 echo '*' > "$W/slice.unplaced"
-awk -F'\t' -v OFS='\t' 'FNR == 1 { f = FILENAME; sub(/.*slice\./, "", f); sub(/\.bed$/, "", f) } { print $1, f }' "$W"/slice.*.bed > "$W/contig_slice.map"
 { sed -E 's#.*/slice\.([0-9]+)\.bed#\1#' "$W/slices.txt"; echo zzzz; } > "$W/slice_ids.txt"
 
+# A range slice also returns records that start before it and reach into it, so the select pass (a set of names) can
+# ignore that, while the split pass keeps only the records starting inside the range.
 run_select() {
+  set -o pipefail
   i=$(basename "$1" .bed); i=${i#slice.}
   samtools view --no-PG -@ 1 -T "$REF" -M -L "$1" -e "$SELECT" "$SRC" | cut -f1 | LC_ALL=C sort -u -S 256M -T "$W" > "$W/names.$i"
+  log "select slice $i done after ${SECONDS}s"
 }
 run_select_unplaced() {
   samtools view --no-PG -@ 1 -T "$REF" -e "$SELECT" "$SRC" '*' | cut -f1 | LC_ALL=C sort -u -S 256M -T "$W" > "$W/names.zzzz"
 }
 run_split() {
+  set -o pipefail
   i=$(basename "$1" .bed); i=${i#slice.}
-  samtools view --no-PG -@ 1 -T "$REF" -M -L "$1" -N "$W/names.txt" -U "$W/rest.$i.bam" --output-fmt bam,level=1 -o "$W/sel.$i.bam" "$SRC"
+  range=$(cat "$W/slice.$i.pos")
+  if [ -z "$range" ]; then
+    samtools view --no-PG -@ 1 -T "$REF" -M -L "$1" -N "$W/names.txt" -U "$W/rest.$i.bam" --output-fmt bam,level=1 -o "$W/sel.$i.bam" "$SRC"
+  else
+    samtools view -u --no-PG -@ 1 -T "$REF" -M -L "$1" -e "$range" "$SRC" \
+      | samtools view --no-PG -@ 1 -N "$W/names.txt" -U "$W/rest.$i.bam" --output-fmt bam,level=1 -o "$W/sel.$i.bam" -
+  fi
   samtools view -c "$W/sel.$i.bam" > "$W/count.$i"
   samtools view -c "$W/rest.$i.bam" > "$W/rcount.$i"
+  log "split slice $i done after ${SECONDS}s"
 }
 run_split_unplaced() {
   samtools view --no-PG -@ 1 -T "$REF" -N "$W/names.txt" -U "$W/rest.zzzz.bam" --output-fmt bam,level=1 -o "$W/sel.zzzz.bam" "$SRC" '*'
   samtools view -c "$W/sel.zzzz.bam" > "$W/count.zzzz"
   samtools view -c "$W/rest.zzzz.bam" > "$W/rcount.zzzz"
 }
-export -f run_select run_select_unplaced run_split run_split_unplaced
+export -f log run_select run_select_unplaced run_split run_split_unplaced
 export W REF SRC SELECT
 
 log "selecting names"
@@ -92,12 +125,19 @@ log "splitting selected and unselected records"
 xargs -P "$PJ2" -I{} bash -c 'run_split {}' < "$W/slices.txt"
 run_split_unplaced
 fail() { log "ERROR: $*"; exit 1; }
+: > "$W/range_got.txt"
 while read -r bed; do
   i=$(basename "$bed" .bed); i=${i#slice.}
-  want=$(awk -F'\t' 'NR == FNR { n[$1] = $3 + $4; next } { e += n[$1] } END { print e + 0 }' "$W/idxstats.in" "$bed")
   got=$(( $(cat "$W/count.$i") + $(cat "$W/rcount.$i") ))
+  if [ -s "$W/slice.$i.pos" ]; then
+    printf '%s\t%s\n' "$(cut -f1 "$bed")" "$got" >> "$W/range_got.txt"
+    continue
+  fi
+  want=$(awk -F'\t' 'NR == FNR { n[$1] = $3 + $4; next } { e += n[$1] } END { print e + 0 }' "$W/idxstats.in" "$bed")
   [ "$got" = "$want" ] || fail "slice $i returned $got records but the index lists $want (first contig $(head -n 1 "$bed" | cut -f1))"
 done < "$W/slices.txt"
+bad=$(awk -F'\t' 'NR == FNR { n[$1] = $3 + $4; next } { g[$1] += $2 } END { for (c in g) if (g[c] != n[c]) print c " returned " g[c] " but the index lists " n[c] }' "$W/idxstats.in" "$W/range_got.txt" | head -n 1)
+[ -z "$bad" ] || fail "the position ranges of a contig do not add up: $bad"
 want=$(awk -F'\t' '$1 == "*" { print $3 + $4 }' "$W/idxstats.in"); want=${want:-0}
 got=$(( $(cat "$W/count.zzzz") + $(cat "$W/rcount.zzzz") ))
 [ "$got" = "$want" ] || fail "the unplaced slice returned $got records but the index lists $want"
@@ -114,9 +154,11 @@ run_part() {
   { cat "$W/part.header.sam"; py order < "$W/part.$1.sam"; } \
     | "$POSTALT" -j 1 "$ALT" 2> "$W/post.$1.err" | grep -v '^@' \
     | awk -F'\t' -v OFS='\t' -v S="$W/post.$1.stats" -v M="$W/contig_slice.map" -v P="$W/post.$1" '
-        BEGIN { while ((getline line < M) > 0) { split(line, kv, "\t"); m[kv[1]] = kv[2] } }
+        BEGIN { while ((getline line < M) > 0) { split(line, kv, "\t"); k = ++cn[kv[1]]; lo[kv[1], k] = kv[2] + 0; hi[kv[1], k] = kv[3] + 0; own[kv[1], k] = kv[4] } }
         { if (int($2 / 2048) % 2 == 1 && int($2 / 1024) % 2 == 1) $2 -= 1024
-          sl = ($3 == "*") ? "zzzz" : m[$3]
+          sl = ""
+          if ($3 == "*") sl = "zzzz"
+          else for (k = 1; k <= cn[$3]; k++) if ($4 + 0 >= lo[$3, k] && $4 + 0 <= hi[$3, k]) { sl = own[$3, k]; break }
           if (sl == "") { print "postalt_apply: record on a contig outside the header: " $3 > "/dev/stderr"; exit 1 }
           n++
           for (i = 12; i <= NF; i++) if (substr($i, 1, 5) == "om:i:") {
@@ -167,20 +209,25 @@ run_sort() {
 # Each slice is merged on its own and the slices are joined in header order, so the sort and the merge run in parallel.
 # The postalt records of one slice are sorted in contiguous shards, so a slice with many of them does not set the pace.
 run_merge() {
+  set -o pipefail
   samtools merge --no-PG -@ 2 -f -c -p -h "$HDR_OUT" --reference "$REF" -O "$OFMT" "$W/out.$1.$FMT" \
     <(samtools reheader "$HDR_IN" "$W/rest.$1.bam") "$W"/post."$1".[0-9][0-9][0-9].bam
   rm -f "$W/rest.$1.bam" "$W"/post."$1".[0-9][0-9][0-9].bam
+  log "merge slice $1 done after ${SECONDS}s"
 }
-export -f run_sort run_merge; export HDR_IN HDR_OUT SORT_M OFMT FMT REF
+export -f log run_sort run_merge; export HDR_IN HDR_OUT SORT_M OFMT FMT REF
 py plan-shards "$W" "$T" | xargs -P "$T" -n 2 bash -c 'run_sort "$@"' _
 
 log "merging"
 while read -r id; do
   echo "$(stat -c %s "$W/rest.$id.bam" "$W"/post."$id".[0-9][0-9][0-9].bam | awk '{ n += $1 } END { print n }') $id"
 done < "$W/slice_ids.txt" | sort -rn | cut -d' ' -f2 | xargs -P "$T" -I{} bash -c 'run_merge {}'
+log "joining slices"
 samtools cat --no-PG -o "$OUT.$FMT" "$W"/out.[0-9]*."$FMT" "$W/out.zzzz.$FMT"
 rm -f "$W"/out.*."$FMT"
+log "indexing output"
 samtools index -@ "$T" "$OUT.$FMT" "$OUT.$FMT.$IDX"
+log "counting output records"
 OUT_TOTAL=$(samtools idxstats "$OUT.$FMT" | awk -F'\t' '{ n += $3 + $4 } END { printf "%.0f\n", n }')
 [ "$OUT_TOTAL" = "$(( IN_TOTAL + ADDED ))" ] || fail "output has $OUT_TOTAL records but input $IN_TOTAL plus $ADDED added is $(( IN_TOTAL + ADDED ))"
 log "done: $ADDED records added"
