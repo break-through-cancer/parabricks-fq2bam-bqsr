@@ -1,7 +1,7 @@
 {
   "input": "$.structuredInputs.pipeline_samplesheet.path",
   "outdir": "$.dataset.dataPath",
-  "igenomes_base": "$.referencesBucketUri|/igenomes/",
+  "igenomes_base": "s3://pubweb-references/igenomes/",
   "genome_source": "$.dataset.params.genome_selection.genome_source",
   "genome": "$.dataset.params.genome_selection.genome",
   "use_intervals": "$.dataset.params.genome_selection.use_intervals",
