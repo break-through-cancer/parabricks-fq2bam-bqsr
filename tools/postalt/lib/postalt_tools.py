@@ -30,13 +30,17 @@ def check_alt(alt_path, fai_path):
 def partition(k, prefix):
     outs = [open(f"{prefix}.{i}.sam", "w") for i in range(k)]
     header = []
+    count = 0
     for line in sys.stdin:
         if line[0] == "@":
             header.append(line)
             continue
+        count += 1
         outs[zlib.crc32(line[: line.index("\t")].encode()) % k].write(line)
     with open(f"{prefix}.header.sam", "w") as h:
         h.writelines(header)
+    with open(f"{prefix}.count", "w") as c:
+        c.write(f"{count}\n")
     for o in outs:
         o.close()
 

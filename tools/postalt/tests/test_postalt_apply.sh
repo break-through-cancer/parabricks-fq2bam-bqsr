@@ -54,12 +54,16 @@ mkdir shim
 cat > shim/samtools <<'EOS'
 #!/usr/bin/env bash
 mode=
-[ "${DROP_AT:-}" = cat ] && [ "$1" = cat ] && [[ " $* " != *" -o - "* ]] && mode=drop
+[ "${DROP_AT:-}" = cat ] && [ "$1" = cat ] && [[ " $* " == *"/out."* ]] && mode=drop
 [ "${DROP_AT:-}" = split ] && [ "$1" = view ] && [[ " $* " == *" -U "* ]] && mode=drop
-"$REAL" "$@" || exit $?
-[ -n "$mode" ] || exit 0
 out=; prev=
 for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done
+if [ "$mode" = drop ] && [ "$out" = - ]; then
+  "$REAL" "$@" | { "$REAL" view -h -; } | sed '$d' | "$REAL" view -b -o - -
+  exit "${PIPESTATUS[0]}"
+fi
+"$REAL" "$@" || exit $?
+[ -n "$mode" ] || exit 0
 { "$REAL" view -H "$out"; "$REAL" view "$out" | sed '$d'; } | "$REAL" view -b -o "$out.drop" - && mv "$out.drop" "$out"
 EOS
 chmod +x shim/samtools
@@ -83,6 +87,10 @@ for chunk in 37 60 97 143 300; do
     [ "$(samtools view "chunk_${chunk}_$t.bam" | md5sum)" = "$(samtools view out.bam | md5sum)" ] || { echo "FAIL: record order differs with chunk $chunk and $t threads" >&2; fail=1; }
   done
 done
+# The resource sampler reports CPU, I/O wait, disk throughput, memory and the phase.
+POSTALT_SAMPLE_SEC=1 POSTALT_CHUNK_BP=37 postalt_apply --in reads.bam --ref "$HERE/fixtures/ref.fa" --alt "$HERE/fixtures/ref.alt" --out sampled --fmt bam --threads 2 --mem-gb 2 2> sampled.err
+grep -Eq 'sample cpu=[0-9]+% iowait=[0-9]+% read=[0-9]+MB/s write=[0-9]+MB/s mem=[0-9]+GB phase=' sampled.err || { echo "FAIL: no resource samples" >&2; fail=1; }
+samtools view sampled.bam | sort | diff -q - got.sam > /dev/null || { echo "FAIL: output differs with the sampler on" >&2; fail=1; }
 grep -q 'split slice' chunk_37_2.err || { echo "FAIL: no per-slice timing lines" >&2; fail=1; }
 [ "$(grep -c 'split slice' chunk_37_2.err)" -gt "$(grep -c 'split slice' chunk_300_2.err)" ] || { echo "FAIL: a smaller chunk did not make more slices" >&2; fail=1; }
 # A range slice that loses a record must stop the run, just as a whole-contig slice does.
