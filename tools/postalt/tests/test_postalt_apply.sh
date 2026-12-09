@@ -76,5 +76,10 @@ if ! diff -u "$HERE/fixtures/expected.sam" got_stale.sam; then echo "FAIL: a sta
 printf 'chrT_hap1\t0\tchrT\t1\t60\t10M\t*\t0\t0\t*\t*\n' > bad.alt
 if postalt_apply --in reads.bam --ref "$HERE/fixtures/ref.fa" --alt bad.alt --out bad --threads 2 --mem-gb 2 2> bad.err; then echo "FAIL: unknown ALT class accepted" >&2; fail=1; fi
 grep -q 'outside the _alt, HLA- and _decoy name classes' bad.err || { echo "FAIL: unknown-class message missing" >&2; fail=1; }
+# The resource sampler reports CPU, I/O wait, disk throughput, memory and the phase, and never changes the output.
+POSTALT_SAMPLE_SEC=1 postalt_apply --in reads.bam --ref "$HERE/fixtures/ref.fa" --alt "$HERE/fixtures/ref.alt" --out sampled --fmt bam --threads 2 --mem-gb 2 2> sampled.err
+grep -Eq 'sample cpu=[0-9]+% iowait=[0-9]+% read=[0-9]+MB/s write=[0-9]+MB/s mem=[0-9]+GB phase=[a-z]' sampled.err || { echo "FAIL: no resource samples" >&2; fail=1; }
+! grep -q 'phase=sample' sampled.err || { echo "FAIL: a sample recorded itself as the phase" >&2; fail=1; }
+samtools view sampled.bam | sort | diff -q - got.sam > /dev/null || { echo "FAIL: output differs with the sampler on" >&2; fail=1; }
 [ "$fail" = 0 ] && echo "postalt_apply tests passed"
 exit "$fail"

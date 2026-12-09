@@ -20,8 +20,34 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 TOOLS=${POSTALT_TOOLS:-$HERE/../lib/postalt_tools.py}
 POSTALT=${POSTALT_BIN:-postalt_rs}
 W=$(mktemp -d "${TMPDIR:-.}/postalt_work.XXXXXX")
-trap 'rm -rf "$W"' EXIT
-log() { echo "postalt_apply: $(date +%T) $*" >&2; }
+trap '[ -z "${SAMPLER_PID:-}" ] || kill "$SAMPLER_PID" 2>/dev/null; rm -rf "$W"' EXIT
+log() {
+  echo "postalt_apply: $(date +%T) $*" >&2
+  case $* in sample\ *) ;; *) printf '%s' "$*" > "$W/phase" 2>/dev/null || true;; esac
+}
+
+# Every POSTALT_SAMPLE_SEC seconds (default 30; 0 turns it off) logs CPU use, I/O wait, whole-disk throughput and memory in use,
+# with the phase the run is in, so a slow phase can be told apart as bound by CPU, disk or memory.
+sampler() {
+  local s=${POSTALT_SAMPLE_SEC:-30} b t w r wr tm av pb pt pw pr pwr mu peak=0
+  case $s in ''|*[!0-9]*|0) return 0;; esac
+  [ -r /proc/stat ] && [ -r /proc/diskstats ] && [ -r /proc/meminfo ] || return 0
+  read_counters() {
+    read -r b t w < <(awk '/^cpu / { print $2 + $3 + $4 + $7 + $8, $2 + $3 + $4 + $5 + $6 + $7 + $8, $6 }' /proc/stat)
+    read -r r wr < <(awk '$3 ~ /^(nvme[0-9]+n[0-9]+|xvd[a-z]+|sd[a-z]+)$/ { r += $6; w += $10 } END { print r + 0, w + 0 }' /proc/diskstats)
+    read -r tm av < <(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { print t, a }' /proc/meminfo)
+  }
+  read_counters; pb=$b; pt=$t; pw=$w; pr=$r; pwr=$wr
+  while sleep "$s" > /dev/null 2>&1; do
+    read_counters
+    local dt=$(( t - pt )); [ "$dt" -gt 0 ] || dt=1
+    mu=$(( (tm - av) / 1048576 )); [ "$mu" -le "$peak" ] || { peak=$mu; echo "$peak" > "$W/peak_mem"; }
+    log "sample cpu=$(( 100 * (b - pb) / dt ))% iowait=$(( 100 * (w - pw) / dt ))% read=$(( (r - pr) * 512 / 1000000 / s ))MB/s write=$(( (wr - pwr) * 512 / 1000000 / s ))MB/s mem=${mu}GB phase=$(tr ' ' '_' < "$W/phase" 2>/dev/null)"
+    pb=$b; pt=$t; pw=$w; pr=$r; pwr=$wr
+  done
+}
+sampler > /dev/null &
+SAMPLER_PID=$!
 py() { python3 -I "$TOOLS" "$@"; }
 
 SORT_S=$(( MEM / 4 )); [ "$SORT_S" -ge 1 ] || SORT_S=1
@@ -183,4 +209,5 @@ rm -f "$W"/out.*."$FMT"
 samtools index -@ "$T" "$OUT.$FMT" "$OUT.$FMT.$IDX"
 OUT_TOTAL=$(samtools idxstats "$OUT.$FMT" | awk -F'\t' '{ n += $3 + $4 } END { printf "%.0f\n", n }')
 [ "$OUT_TOTAL" = "$(( IN_TOTAL + ADDED ))" ] || fail "output has $OUT_TOTAL records but input $IN_TOTAL plus $ADDED added is $(( IN_TOTAL + ADDED ))"
+[ ! -s "$W/peak_mem" ] || log "peak memory in use $(cat "$W/peak_mem")GB"
 log "done: $ADDED records added"
