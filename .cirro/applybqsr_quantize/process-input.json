@@ -4,7 +4,7 @@
   "genome_source": "$.dataset.params.genome_selection.genome_source",
   "genome": "$.dataset.params.genome_selection.genome",
   "genome_index": "$.dataset.params.genome_selection.genome_index",
-  "igenomes_base": "$.referencesBucketUri|/igenomes/",
+  "igenomes_base": "s3://pubweb-references/igenomes/",
   "applybqsr_gpus": "$.dataset.params.mode_selection.applybqsr_gpus",
   "output_fmt": "$.dataset.params.output.output_fmt",
   "cram_version": "$.dataset.params.output.cram_version",
