@@ -354,7 +354,8 @@ Two process registrations come from this repository:
 | `.cirro/applybqsr_quantize/` | alignment + table, or quantize only | A samplesheet table of alignment, index and recalibration table files, picked from datasets. Apply BQSR modes: a `sarek_align` dataset (`preprocessing/parabricks/<sample>/<sample>.{bam,bam.bai,table}`), or this pipeline's own `--apply_bqsr false` output (`preprocessing/markduplicates/` + `preprocessing/recal_table/`). Quantize only: any alignment |
 
 Each directory holds `process-form.json`, `process-input.json`, `preprocess.py`,
-`process-compute.config` and `process-output.json`. Both Parabricks processes run on the
+`process-compute.config` and `process-output.json`. Both map `igenomes_base` to the public `s3://pubweb-references/igenomes/`: a project's own
+references bucket does not hold the GATK bundle files (dbsnp, known indels) that the default genome needs. Both Parabricks processes run on the
 on-demand GPU queue (`PW_ONDEMAND_JOB_QUEUE`) with retries on resource-related exit codes.
 
 **FASTQ form:** genome source (iGenomes GATK.GRCh38, or a custom genome via a BWA index

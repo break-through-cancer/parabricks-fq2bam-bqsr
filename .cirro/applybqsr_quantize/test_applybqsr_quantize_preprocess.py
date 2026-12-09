@@ -221,3 +221,9 @@ def test_column_patterns_accept_the_expected_files_and_reject_others():
     assert ok("alignment_index", "S1.bam.bai") and ok("alignment_index", "S1.cram.crai") and ok("alignment_index", "")
     assert not ok("alignment_index", "S1.bam")
     assert ok("recal_table", "s3://b/S1.table") and ok("recal_table", "") and not ok("recal_table", "S1.tsv")
+
+
+def test_igenomes_come_from_the_public_references_bucket():
+    import json
+    mapping = json.loads(pathlib.Path(__file__).with_name("process-input.json").read_text())
+    assert mapping["igenomes_base"] == "s3://pubweb-references/igenomes/"

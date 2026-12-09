@@ -248,3 +248,9 @@ def test_clip_settings_only_offered_when_trimming_is_on():
     assert set(branches[False]["properties"]) == {"trim_fastq"}
     mapping = json.loads((here / "process-input.json").read_text())
     assert mapping["clip_r1"] == "$.dataset.params.read_trimming.trim.clip_r1"
+
+
+def test_igenomes_come_from_the_public_references_bucket():
+    import json
+    mapping = json.loads(pathlib.Path(__file__).with_name("process-input.json").read_text())
+    assert mapping["igenomes_base"] == "s3://pubweb-references/igenomes/"
