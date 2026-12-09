@@ -1,0 +1,2 @@
+patient,sample,status,fastq_1,fastq_2
+P1,S1,0,,tests/fixtures/fastq/S1_L1_R2.fastq.gz

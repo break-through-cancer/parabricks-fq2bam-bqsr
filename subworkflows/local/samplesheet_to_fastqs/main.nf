@@ -5,17 +5,11 @@ workflow SAMPLESHEET_TO_FASTQS {
     samplesheet
 
     main:
-    rows = Channel.fromPath(samplesheet, checkIfExists: true)
+    lanes = Channel.fromPath(samplesheet, checkIfExists: true)
         .splitCsv(header: true)
-        .map { row -> validateFastqRow(row) }
-
-    checked_ch = rows.toList().map { all -> checkFastqSamples(all); all }
-
-    lanes = checked_ch
-        .flatMap { all ->
-            def nLanes = all.countBy { it[0].sample }
-            all.collect { meta, reads -> [meta + [n_lanes: nLanes[meta.sample]], reads] }
-        }
+        .toList()
+        .map { rows -> fastqLanes(rows) }
+        .flatMap { all -> all }
         .ifEmpty { error "Samplesheet produced zero FASTQ rows -- check that it has at least one data row below the header" }
 
     emit:
@@ -43,35 +37,73 @@ def flowcellFromFastq(Object path) {
     fields.size() >= 7 ? fields[2] : 'unknown'
 }
 
-def validateFastqRow(Map row) {
-    if (!row.sample) error "FASTQ samplesheet row missing 'sample': ${row}"
-    // No fallback to row.sample here: SM embeds this value as "${patient}_${sample}",
-    // and a silent patient==sample fallback produces a self-doubled SM that downstream
-    // consumers (e.g. ICONICC-NF's SUBSET_PAIR_VCF) cannot anticipate -- require it
-    // explicit, same as nf-core/sarek's own schema_input.json.
-    if (!row.patient) error "FASTQ samplesheet row '${row.sample}' missing 'patient'"
-    if (!row.lane) error "FASTQ samplesheet row '${row.sample}' missing 'lane'"
-    if (!row.fastq_1) error "FASTQ samplesheet row '${row.sample}' lane '${row.lane}' missing 'fastq_1'"
-    def status = row.status ?: '0'
-    if (!(status in ['0', '1'])) error "FASTQ samplesheet row '${row.sample}': status must be 0 or 1, got '${status}'"
-    def reads = [file(resolveRelativeToProjectDir(row.fastq_1), checkIfExists: true)]
-    if (row.fastq_2) reads << file(resolveRelativeToProjectDir(row.fastq_2), checkIfExists: true)
-    def flowcell = flowcellFromFastq(reads[0])
-    def unit = "${flowcell}.${row.sample}.${row.lane}"
-    def rg = "@RG\\tID:${unit}\\tPU:${unit}\\tSM:${row.patient}_${row.sample}\\tLB:${row.sample}\\tPL:${params.seq_platform}".toString()
-    def meta = [id: "${row.sample}_${row.lane}".toString(), sample: row.sample, patient: row.patient, status: status.toInteger(),
-                lane: row.lane, single_end: reads.size() == 1, read_group: rg]
-    [meta, reads]
-}
+// A row is one lane: a pair (fastq_1 and fastq_2), single-end reads (fastq_1 alone), unpaired reads in
+// fastq_singleton, or a pair together with fastq_singleton. A row with a pair and a singleton gives two lanes.
+// The lane column is optional. With it blank, a sample's lanes are numbered from 0, pairs first and then
+// single-end reads, each in path order, so a sample's read-group IDs do not depend on the other samples in the run.
+def fastqLanes(List rows) {
+    def problems = []
+    def units = []
+    rows.eachWithIndex { row, i ->
+        def n = i + 1
+        def sample = cell(row.sample)
+        def r1 = cell(row.fastq_1)
+        def r2 = cell(row.fastq_2)
+        def se = cell(row.fastq_singleton)
+        def lane = cell(row.lane)
+        def status = cell(row.status) ?: '0'
+        if (!sample) { problems << "FASTQ samplesheet row ${n} missing 'sample'"; return }
+        if (!cell(row.patient)) problems << "FASTQ samplesheet row '${sample}' missing 'patient'"
+        if (!(status in ['0', '1'])) problems << "FASTQ samplesheet row '${sample}': status must be 0 or 1, got '${status}'"
+        if (r2 && !r1) { problems << "FASTQ samplesheet row '${sample}' has 'fastq_2' but no 'fastq_1'"; return }
+        if (!r1 && !se) { problems << "FASTQ samplesheet row '${sample}' has no FASTQ (set 'fastq_1', or 'fastq_singleton')"; return }
+        if (r1 && !r2 && se) {
+            problems << "FASTQ samplesheet row '${sample}' has 'fastq_1' without 'fastq_2' and also 'fastq_singleton'; give a pair with a singleton, or one single-end file in either column"
+            return
+        }
+        def base = [sample: sample, patient: cell(row.patient), status: status.toInteger()]
+        if (r1) units << base + [lane: lane, reads: r2 ? [r1, r2] : [r1]]
+        if (se) units << base + [lane: lane && r1 ? "${lane}_singleton".toString() : lane, reads: [se]]
+    }
+    if (problems) error problems.join('\n')
 
-def checkFastqSamples(List rows) {
-    rows.groupBy { it[0].sample }.each { sample, lanes ->
-        if (lanes.collect { it[0].patient }.unique().size() > 1) error "Sample '${sample}' has more than one patient"
-        if (lanes.collect { it[0].status }.unique().size() > 1) error "Sample '${sample}' has more than one status"
-        lanes.countBy { it[0].lane }.findAll { _lane, n -> n > 1 }.each { lane, _n ->
+    def files = units.collectMany { it.reads }
+    files.countBy { it }.findAll { _f, c -> c > 1 }.each { f, c -> problems << "${f} is listed ${c} times" }
+    units.groupBy { it.sample }.each { sample, own ->
+        if (own.collect { it.patient }.unique().size() > 1) problems << "Sample '${sample}' has more than one patient"
+        if (own.collect { it.status }.unique().size() > 1) problems << "Sample '${sample}' has more than one status"
+        def given = own.count { it.lane }
+        if (given != 0 && given != own.size()) problems << "Sample '${sample}' has lane set on some rows and blank on others; set it on all or none"
+    }
+    if (problems) error problems.join('\n')
+
+    def numbered = units.groupBy { it.sample }.collectMany { sample, own ->
+        if (own.every { it.lane }) return own
+        def ordered = own.sort(false) { a, b ->
+            def kind = (a.reads.size() == 2 ? 0 : 1) <=> (b.reads.size() == 2 ? 0 : 1)
+            kind != 0 ? kind : a.reads[0] <=> b.reads[0]
+        }
+        ordered.indexed().collect { k, u -> u + [lane: k.toString()] }
+    }
+    numbered.groupBy { it.sample }.each { sample, own ->
+        own.countBy { it.lane }.findAll { _lane, c -> c > 1 }.each { lane, _c ->
             error "Sample '${sample}' has lane '${lane}' more than once"
         }
     }
+    def nLanes = numbered.countBy { it.sample }
+    numbered.collect { u ->
+        def reads = u.reads.collect { file(resolveRelativeToProjectDir(it), checkIfExists: true) }
+        def unit = "${flowcellFromFastq(reads[0])}.${u.sample}.${u.lane}"
+        def rg = "@RG\\tID:${unit}\\tPU:${unit}\\tSM:${u.patient}_${u.sample}\\tLB:${u.sample}\\tPL:${params.seq_platform}".toString()
+        def meta = [id: "${u.sample}_${u.lane}".toString(), sample: u.sample, patient: u.patient, status: u.status,
+                    lane: u.lane, single_end: reads.size() == 1, read_group: rg, n_lanes: nLanes[u.sample]]
+        [meta, reads]
+    }
+}
+
+def cell(Object value) {
+    def s = value?.toString()?.trim()
+    s ? s : null
 }
 
 def toPath(Object p) {

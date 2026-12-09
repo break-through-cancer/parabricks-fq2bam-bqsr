@@ -60,9 +60,10 @@ One row per lane. See `assets/samplesheet_fastq.csv`.
 | `patient` | yes | Groups samples; embedded in the read group `SM` as `<patient>_<sample>`. |
 | `sample` | yes | Sample ID. |
 | `status` | no (defaults to `0`) | `0` normal, `1` tumor (adds BWA `-B 3`). |
-| `lane` | yes | Lane identifier, unique within a sample. |
-| `fastq_1` | yes | Read 1, or the single-end FASTQ. |
+| `lane` | no | Lane identifier, unique within a sample. When blank, a sample's lanes are numbered from `0`, pairs first, then single-end reads, each in path order. Set it on every row of a sample or on none. |
+| `fastq_1` | yes, unless `fastq_singleton` is set | Read 1, or the single-end FASTQ. |
 | `fastq_2` | no | Read 2; empty means single-end. |
+| `fastq_singleton` | no | Unpaired reads for the lane, such as orphans left after trimming. Give it with a pair, or alone with `fastq_1` and `fastq_2` blank, which gives one extra single-end lane. With an explicit `lane` the extra lane is named `<lane>_singleton`. It cannot be combined with a `fastq_1` that has no `fastq_2`. |
 
 Read groups follow nf-core/sarek: `ID` and `PU` are `<flowcell>.<sample>.<lane>` (flowcell
 from the first Illumina read header, `unknown` otherwise), `SM` is `<patient>_<sample>`,
@@ -361,10 +362,10 @@ dataset plus known-sites/intervals from the references library), output format, 
 (hides quantization when off), quantization, trimming, single-end duplicate marking, optical
 pixel distance, alt-aware postalt (off by default), alignment GPUs, low-memory mode and an fq2bam memory override.
 The form has no dataset selector. The samplesheet is a table with one row per lane (patient, sample,
-status, FASTQ R1, FASTQ R2, and an optional singleton FASTQ), and rows may point into several datasets.
-It fills from a `samplesheet.csv` in a picked dataset or from the file names of one. R1 and R2 are set
-together or both blank. A singleton FASTQ goes in its own column on the lane's row, and a lane with only
-unpaired reads leaves R1 and R2 blank. Rows of one sample share a patient and a status
+status, an optional lane, FASTQ R1, FASTQ R2, and an optional singleton FASTQ), and rows may point into
+several datasets. It fills from a `samplesheet.csv` in a picked dataset or from the file names of one. The
+table is passed to the pipeline as it is, with the columns of the FASTQ samplesheet above. A singleton FASTQ
+goes in its own column on the lane's row, and a lane with only unpaired reads leaves R1 and R2 blank. Rows of one sample share a patient and a status
 (0 for normal, 1 for tumor, blank counts as 0), and a blank patient is an error.
 
 **Apply BQSR and Quantize form:** a samplesheet table with one row per sample (sample, alignment,
