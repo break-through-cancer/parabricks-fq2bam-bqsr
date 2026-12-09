@@ -6,7 +6,7 @@ workflow SAMPLESHEET_TO_FASTQS {
 
     main:
     lanes = Channel.fromPath(samplesheet, checkIfExists: true)
-        .splitCsv(header: true)
+        .splitCsv(header: true, quote: '"')
         .toList()
         .map { rows -> fastqLanes(rows) }
         .flatMap { all -> all }
@@ -51,17 +51,18 @@ def fastqLanes(List rows) {
         def r2 = cell(row.fastq_2)
         def se = cell(row.fastq_singleton)
         def lane = cell(row.lane)
-        def status = cell(row.status) ?: '0'
+        // A writer that holds a blank-able integer column as a float gives 0.0 and 1.0.
+        def status = ['0': 0, '0.0': 0, '1': 1, '1.0': 1][cell(row.status) ?: '0']
         if (!sample) { problems << "FASTQ samplesheet row ${n} missing 'sample'"; return }
         if (!cell(row.patient)) problems << "FASTQ samplesheet row '${sample}' missing 'patient'"
-        if (!(status in ['0', '1'])) problems << "FASTQ samplesheet row '${sample}': status must be 0 or 1, got '${status}'"
+        if (status == null) { problems << "FASTQ samplesheet row '${sample}': status must be 0 or 1, got '${cell(row.status)}'"; return }
         if (r2 && !r1) { problems << "FASTQ samplesheet row '${sample}' has 'fastq_2' but no 'fastq_1'"; return }
         if (!r1 && !se) { problems << "FASTQ samplesheet row '${sample}' has no FASTQ (set 'fastq_1', or 'fastq_singleton')"; return }
         if (r1 && !r2 && se) {
             problems << "FASTQ samplesheet row '${sample}' has 'fastq_1' without 'fastq_2' and also 'fastq_singleton'; give a pair with a singleton, or one single-end file in either column"
             return
         }
-        def base = [sample: sample, patient: cell(row.patient), status: status.toInteger()]
+        def base = [sample: sample, patient: cell(row.patient), status: status]
         if (r1) units << base + [lane: lane, reads: r2 ? [r1, r2] : [r1]]
         if (se) units << base + [lane: lane && r1 ? "${lane}_singleton".toString() : lane, reads: [se]]
     }

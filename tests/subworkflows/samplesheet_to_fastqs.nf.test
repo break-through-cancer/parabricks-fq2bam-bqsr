@@ -105,4 +105,16 @@ nextflow_workflow {
         when { workflow { "input[0] = \"\${projectDir}/tests/fixtures/fastq/r2_only.csv\"" } }
         then { assert workflow.failed; assert workflow.stdout.join('\n').contains("has 'fastq_2' but no 'fastq_1'") }
     }
+    test("quoted cells and a float-style status are read as written") {
+        when { workflow { "input[0] = \"\${projectDir}/tests/fixtures/fastq/quoted_float_status.csv\"" } }
+        then {
+            assert workflow.success
+            def meta = workflow.out.lanes[0][0]
+            assert meta.status == 1 && meta.patient == 'P1' && meta.lane == '0' && !meta.single_end
+        }
+    }
+    test("a status that is not 0 or 1 is rejected with a message") {
+        when { workflow { "input[0] = \"\${projectDir}/tests/fixtures/fastq/bad_status.csv\"" } }
+        then { assert workflow.failed; assert workflow.stdout.join('\n').contains("status must be 0 or 1, got 'abc'") }
+    }
 }
