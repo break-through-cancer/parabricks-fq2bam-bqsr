@@ -1,0 +1,2 @@
+patient,sample,status,lane,fastq_1,fastq_2,fastq_singleton
+P1,S1,0,A,tests/fixtures/fastq/S1_L1_R1.fastq.gz,tests/fixtures/fastq/S1_L1_R2.fastq.gz,tests/fixtures/fastq/S2_L1.fastq.gz
