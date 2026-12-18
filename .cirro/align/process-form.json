@@ -380,7 +380,61 @@
             "type": "integer",
             "minimum": 16,
             "maximum": 768,
-            "description": "Leave empty for the default (44 GB per GPU, minimum 64 GB total). For deep samples (60x+) at 2 GPUs set 176 to avoid a memory kill; at 4 GPUs the default of 176 is enough."
+            "description": "Leave empty for the default (44 GB per GPU, minimum 64 GB total). For deep samples (60x+) at 2 GPUs set 176 to avoid a memory kill. The default assumes BWA streams on automatic; with BWA streams set to parabricks on 46 GB GPUs (L40S), allow at least 176 GB per GPU."
+          },
+          "fq2bam_bwa_streams": {
+            "title": "BWA streams per GPU",
+            "type": "string",
+            "enum": [
+              "automatic",
+              "parabricks",
+              "manual"
+            ],
+            "default": "automatic",
+            "description": "automatic (recommended): sized from the memory request, so a first attempt does not run out of host memory on 46 GB GPUs such as the L40S. parabricks: leave it to Parabricks auto mode (4 streams per GPU on 46 GB GPUs, 2 on 23 GB GPUs); pair it with a memory override of 176 GB per GPU or more. manual: set the number."
+          }
+        },
+        "dependencies": {
+          "fq2bam_bwa_streams": {
+            "oneOf": [
+              {
+                "properties": {
+                  "fq2bam_bwa_streams": {
+                    "enum": [
+                      "automatic"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "fq2bam_bwa_streams": {
+                    "enum": [
+                      "parabricks"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "fq2bam_bwa_streams": {
+                    "enum": [
+                      "manual"
+                    ]
+                  },
+                  "fq2bam_bwa_nstreams": {
+                    "title": "Streams per GPU",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8,
+                    "default": 2
+                  }
+                },
+                "required": [
+                  "fq2bam_bwa_nstreams"
+                ]
+              }
+            ]
           }
         }
       },

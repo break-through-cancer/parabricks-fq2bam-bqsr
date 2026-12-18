@@ -223,6 +223,11 @@ def validateParams() {
         def m = params.fq2bam_memory_gb.toString()
         if (!m.isInteger() || !(m.toInteger() in 16..768)) error "Invalid fq2bam_memory_gb '${params.fq2bam_memory_gb}': must be an integer between 16 and 768"
     }
+    if (!(params.fq2bam_bwa_streams in ['automatic', 'parabricks', 'manual'])) error "Invalid fq2bam_bwa_streams '${params.fq2bam_bwa_streams}': must be 'automatic', 'parabricks' or 'manual'"
+    if (params.fq2bam_bwa_streams == 'manual') {
+        def n = params.fq2bam_bwa_nstreams?.toString()
+        if (!n || !n.isInteger() || !(n.toInteger() in 1..8)) error "fq2bam_bwa_streams is 'manual' but fq2bam_bwa_nstreams '${params.fq2bam_bwa_nstreams}' is not an integer between 1 and 8"
+    }
     if (!(params.fq2bam_intermediate_fmt in ['cram', 'bam'])) error "Invalid fq2bam_intermediate_fmt '${params.fq2bam_intermediate_fmt}': must be 'cram' or 'bam'"
     if (!params.fq2bam_gpus.toString().isInteger() || !(params.fq2bam_gpus.toString().toInteger() in 1..4)) error "Invalid fq2bam_gpus '${params.fq2bam_gpus}': must be between 1 and 4"
     if (!params.applybqsr_gpus.toString().isInteger() || !(params.applybqsr_gpus.toString().toInteger() in 1..2)) error "Invalid applybqsr_gpus '${params.applybqsr_gpus}': must be 1 or 2 (pbrun applybqsr accepts only 1 or 2 GPUs)"
