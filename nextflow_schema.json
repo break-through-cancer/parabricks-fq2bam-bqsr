@@ -187,7 +187,19 @@
                     "type": "integer",
                     "minimum": 16,
                     "maximum": 768,
-                    "description": "Override fq2bam's first-attempt host memory (GB); retries multiply it by the attempt number. Unset: 44 GB per GPU, at least 64. For deep samples (about 60x and up), e.g. 176 with 2 GPUs."
+                    "description": "Override fq2bam's first-attempt host memory (GB); retries multiply it by the attempt number. Unset: 44 GB per GPU, at least 64. For deep samples (about 60x and up), e.g. 176 with 2 GPUs. The default assumes fq2bam_bwa_streams is automatic; with parabricks on 46 GB GPUs (L40S), allow at least 176 GB per GPU."
+                },
+                "fq2bam_bwa_streams": {
+                    "type": "string",
+                    "default": "automatic",
+                    "enum": ["automatic", "parabricks", "manual"],
+                    "description": "BWA streams per GPU for fq2bam. automatic: 2 streams below 176 GB of memory per GPU, Parabricks auto mode at or above it (auto mode runs 4 streams on 46 GB GPUs, and each stream holds host memory). parabricks: always leave it to Parabricks auto mode. manual: use fq2bam_bwa_nstreams. Ignored with fq2bam_low_memory."
+                },
+                "fq2bam_bwa_nstreams": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8,
+                    "description": "BWA streams per GPU (--bwa-nstreams) when fq2bam_bwa_streams is manual."
                 },
                 "apply_bqsr": {
                     "type": "boolean",

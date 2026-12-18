@@ -20,6 +20,7 @@ process PARABRICKS_FQ2BAM_PART {
     def args = fq2bamArgs(meta, reads, [], [], [
         cpus: task.cpus, memory_gb: task.memory.toGiga(), num_gpus: task.accelerator ? task.accelerator.request : 1,
         low_memory: params.fq2bam_low_memory, gpuwrite: params.fq2bam_gpuwrite,
+        streams_mode: params.fq2bam_bwa_streams, nstreams: params.fq2bam_bwa_nstreams,
         align_only: true, out_bam: "${meta.sample}.${meta.part}.bam"
     ])
     """

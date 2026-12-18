@@ -1,9 +1,19 @@
 def pbrunFunction() {
     '''
+cgroup_mem() {
+    local f
+    for f in /sys/fs/cgroup/memory.$1 /sys/fs/cgroup/memory/memory.$2; do
+        [ -r "$f" ] && { cat "$f"; return 0; }
+    done
+    echo unknown
+}
+
 pbrun() {
     local rc=0 exe
     exe=$(type -P pbrun)
+    echo "memory: cgroup limit $(cgroup_mem max limit_in_bytes) bytes; host $(awk '/MemTotal/ {print $2}' /proc/meminfo) kB" >&2
     "$exe" "$@" 2>&1 | tee -a pbrun.log || rc=$?
+    echo "memory: cgroup peak $(cgroup_mem peak max_usage_in_bytes) bytes" >&2
     if [ "$rc" -ne 0 ] && grep -q 'SIGKILL' pbrun.log; then
         echo "pbrun was killed for host memory (SIGKILL); exiting 137 so the task is retried with more memory" >&2
         return 137

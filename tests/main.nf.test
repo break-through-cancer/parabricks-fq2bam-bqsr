@@ -174,6 +174,30 @@ nextflow_pipeline {
         }
     }
 
+    test("an unknown BWA streams mode fails at startup") {
+        when { params {
+            input = "${projectDir}/tests/fixtures/main_pipeline/samplesheet.csv"; genome = 'null'
+            ref_fasta = "${projectDir}/tests/fixtures/modules/reference.fasta"; outdir = "${outputDir}/results"
+            fq2bam_bwa_streams = 'fast'
+        } }
+        then {
+            assert !workflow.success
+            assert workflow.stdout.join('\n').contains("Invalid fq2bam_bwa_streams 'fast': must be 'automatic', 'parabricks' or 'manual'")
+        }
+    }
+
+    test("manual BWA streams without a count fails at startup") {
+        when { params {
+            input = "${projectDir}/tests/fixtures/main_pipeline/samplesheet.csv"; genome = 'null'
+            ref_fasta = "${projectDir}/tests/fixtures/modules/reference.fasta"; outdir = "${outputDir}/results"
+            fq2bam_bwa_streams = 'manual'
+        } }
+        then {
+            assert !workflow.success
+            assert workflow.stdout.join('\n').contains("fq2bam_bwa_streams is 'manual' but fq2bam_bwa_nstreams 'null' is not an integer between 1 and 8")
+        }
+    }
+
     test("an unknown poly-G mode fails at startup") {
         when { params {
             input = "${projectDir}/tests/fixtures/main_pipeline/samplesheet.csv"; genome = 'null'

@@ -234,7 +234,7 @@ def test_alignment_resources_are_their_own_block_above_advanced():
     props = json.loads((pathlib.Path(__file__).parent / "process-form.json").read_text())["form"]["properties"]
     keys = list(props)
     assert keys.index("alignment_resources") == keys.index("advanced") - 1
-    assert list(props["alignment_resources"]["properties"]) == ["fq2bam_gpus", "fq2bam_low_memory", "fq2bam_gpuwrite", "fq2bam_memory_gb"]
+    assert list(props["alignment_resources"]["properties"]) == ["fq2bam_gpus", "fq2bam_low_memory", "fq2bam_gpuwrite", "fq2bam_memory_gb", "fq2bam_bwa_streams"]
     assert "fq2bam_gpus" not in props["advanced"]["properties"]
 
 
@@ -254,3 +254,16 @@ def test_igenomes_come_from_the_public_references_bucket():
     import json
     mapping = json.loads(pathlib.Path(__file__).with_name("process-input.json").read_text())
     assert mapping["igenomes_base"] == "s3://pubweb-references/igenomes/"
+
+
+def test_form_offers_bwa_streams_automatic_by_default_with_a_manual_count():
+    import json
+    here = pathlib.Path(__file__).parent
+    resources = json.loads((here / "process-form.json").read_text())["form"]["properties"]["alignment_resources"]
+    assert resources["properties"]["fq2bam_bwa_streams"]["default"] == "automatic"
+    manual = [o for o in resources["dependencies"]["fq2bam_bwa_streams"]["oneOf"]
+              if o["properties"]["fq2bam_bwa_streams"]["enum"] == ["manual"]][0]
+    assert manual["required"] == ["fq2bam_bwa_nstreams"]
+    inputs = json.loads((here / "process-input.json").read_text())
+    assert inputs["fq2bam_bwa_streams"] == "$.dataset.params.alignment_resources.fq2bam_bwa_streams"
+    assert inputs["fq2bam_bwa_nstreams"] == "$.dataset.params.alignment_resources.fq2bam_bwa_nstreams"

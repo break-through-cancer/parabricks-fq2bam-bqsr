@@ -122,4 +122,81 @@ nextflow_function {
             assert !function.result.contains('.md.bam')
         }
     }
+
+    test("BWA streams are capped at 2 at 4 GPUs and 352 GB (88 GB per GPU)") {
+        when { function { """
+            input[0] = [sample: 'S8', status: 0, single_end: false, read_groups: ['@RG\\\\tID:A']]
+            input[1] = ['a.fq.gz', 'b.fq.gz']
+            input[2] = []
+            input[3] = []
+            input[4] = [optical_distance: 100, markdups_se_mode: '5prime', cpus: 48, memory_gb: 352, num_gpus: 4, low_memory: false, gpuwrite: true]
+        """ } }
+        then { assert function.result.contains('--bwa-nstreams 2') }
+    }
+
+    test("BWA streams are capped at 2 at the 2-GPU default (88 GB, 44 per GPU)") {
+        when { function { """
+            input[0] = [sample: 'S8', status: 0, single_end: false, read_groups: ['@RG\\\\tID:A']]
+            input[1] = ['a.fq.gz', 'b.fq.gz']
+            input[2] = []
+            input[3] = []
+            input[4] = [optical_distance: 100, markdups_se_mode: '5prime', cpus: 24, memory_gb: 88, num_gpus: 2, low_memory: false, gpuwrite: true]
+        """ } }
+        then { assert function.result.contains('--bwa-nstreams 2') }
+    }
+
+    test("BWA streams are left to auto mode at 4 GPUs and 704 GB (176 GB per GPU)") {
+        when { function { """
+            input[0] = [sample: 'S8', status: 0, single_end: false, read_groups: ['@RG\\\\tID:A']]
+            input[1] = ['a.fq.gz', 'b.fq.gz']
+            input[2] = []
+            input[3] = []
+            input[4] = [optical_distance: 100, markdups_se_mode: '5prime', cpus: 48, memory_gb: 704, num_gpus: 4, low_memory: false, gpuwrite: true]
+        """ } }
+        then { assert !function.result.contains('--bwa-nstreams') }
+    }
+
+    test("parabricks mode never passes --bwa-nstreams") {
+        when { function { """
+            input[0] = [sample: 'S8', status: 0, single_end: false, read_groups: ['@RG\\\\tID:A']]
+            input[1] = ['a.fq.gz', 'b.fq.gz']
+            input[2] = []
+            input[3] = []
+            input[4] = [optical_distance: 100, markdups_se_mode: '5prime', cpus: 48, memory_gb: 352, num_gpus: 4, low_memory: false, gpuwrite: true, streams_mode: 'parabricks']
+        """ } }
+        then { assert !function.result.contains('--bwa-nstreams') }
+    }
+
+    test("manual mode passes the chosen count, even above the automatic cutoff") {
+        when { function { """
+            input[0] = [sample: 'S8', status: 0, single_end: false, read_groups: ['@RG\\\\tID:A']]
+            input[1] = ['a.fq.gz', 'b.fq.gz']
+            input[2] = []
+            input[3] = []
+            input[4] = [optical_distance: 100, markdups_se_mode: '5prime', cpus: 48, memory_gb: 352, num_gpus: 4, low_memory: false, gpuwrite: true, streams_mode: 'manual', nstreams: '3']
+        """ } }
+        then { assert function.result.contains('--bwa-nstreams 3 ') }
+    }
+
+    test("manual mode without a count is an error") {
+        when { function { """
+            input[0] = [sample: 'S8', status: 0, single_end: false, read_groups: ['@RG\\\\tID:A']]
+            input[1] = ['a.fq.gz', 'b.fq.gz']
+            input[2] = []
+            input[3] = []
+            input[4] = [optical_distance: 100, markdups_se_mode: '5prime', cpus: 48, memory_gb: 352, num_gpus: 4, low_memory: false, gpuwrite: true, streams_mode: 'manual']
+        """ } }
+        then { assert function.failed; assert function.stdout.join(' ').contains('fq2bam_bwa_nstreams') }
+    }
+
+    test("low_memory leaves the stream count to --low-memory") {
+        when { function { """
+            input[0] = [sample: 'S9', status: 0, single_end: false, read_groups: ['@RG\\tID:A']]
+            input[1] = ['a.fq.gz', 'b.fq.gz']
+            input[2] = []
+            input[3] = []
+            input[4] = [optical_distance: 100, markdups_se_mode: '5prime', cpus: 8, memory_gb: 32, num_gpus: 1, low_memory: true, gpuwrite: true]
+        """ } }
+        then { assert !function.result.contains('--bwa-nstreams') }
+    }
 }

@@ -144,7 +144,16 @@ roughly 30x samples it was only slightly faster and cost 30–40% more, so keep 
 `fq2bam` is the costly step. Its host memory peaks in its last phase (duplicate marking,
 BQSR table, writing), and that peak grows with depth, not with `--fq2bam_gpus` or
 `--fq2bam_low_memory` (those change BWA speed and BWA memory only). A memory kill restarts
-`fq2bam` from the beginning; retries use 2× then 3× the memory. For deep samples, set
+`fq2bam` from the beginning; retries use 2× then 3× the memory.
+
+BWA streams are set from the memory request, so no setting depends on the GPU type. Parabricks
+auto mode runs 4 BWA streams per GPU on 46 GB cards (L40S) and 2 on 23 GB cards (A10G, L4), and each
+stream holds host memory. Below 176 GB per GPU the pipeline passes `--bwa-nstreams 2`, which is what auto
+mode picks on the 23 GB cards. At 176 GB per GPU or more, auto mode is left alone. A retry that
+multiplies the memory can therefore also raise the stream count. `--fq2bam_bwa_streams` changes this:
+`automatic` (default) is the rule above, `parabricks` always leaves it to auto mode (pair it with enough
+memory), and `manual` uses `--fq2bam_bwa_nstreams` (1–8). On Cirro the form shows *BWA streams per GPU*
+with the count appearing for `manual`. For deep samples, set
 `--fq2bam_memory_gb` (on Cirro: *fq2bam memory override*) so the first attempt succeeds
 instead of paying for one that doesn't.
 

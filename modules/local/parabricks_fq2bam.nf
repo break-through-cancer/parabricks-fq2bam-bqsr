@@ -25,7 +25,8 @@ process PARABRICKS_FQ2BAM {
     def args = fq2bamArgs(meta, reads, vcfs, intervals, [
         optical_distance: params.optical_duplicate_pixel_distance, markdups_se_mode: params.markdups_se_mode,
         cpus: task.cpus, memory_gb: task.memory.toGiga(), num_gpus: task.accelerator ? task.accelerator.request : 1,
-        low_memory: params.fq2bam_low_memory, gpuwrite: params.fq2bam_gpuwrite, intermediate_fmt: params.fq2bam_intermediate_fmt
+        low_memory: params.fq2bam_low_memory, gpuwrite: params.fq2bam_gpuwrite,
+        streams_mode: params.fq2bam_bwa_streams, nstreams: params.fq2bam_bwa_nstreams, intermediate_fmt: params.fq2bam_intermediate_fmt
     ])
     def out = "${meta.sample}.md.${params.fq2bam_intermediate_fmt}"
     def index = "${out}.${params.fq2bam_intermediate_fmt == 'bam' ? 'bai' : 'crai'}"
@@ -99,6 +100,8 @@ def fq2bamPerformanceArgs(Map opts, Boolean tumor) {
     a << "--bwa-options=\"-K 100000000 -Y${tumor ? ' -B 3' : ''}\""
     a << "--bwa-cpu-thread-pool ${opts.cpus}"
     a << "--memory-limit ${Math.max(1, (opts.memory_gb as long).intdiv(2))}"
+    def streams = bwaStreams(opts)
+    if (streams) a << "--bwa-nstreams ${streams}"
     if (opts.gpuwrite) a << '--gpuwrite'
     a << '--gpusort'
     if (opts.low_memory) a << '--low-memory'
@@ -106,6 +109,25 @@ def fq2bamPerformanceArgs(Map opts, Boolean tumor) {
     a << "--num-gpus ${opts.num_gpus}"
     a << '--tmp-dir .'
     a
+}
+
+// Auto mode gives 4 BWA streams per GPU on 46 GB cards and 2 on 23 GB cards, and every stream holds host memory,
+// so one memory request cannot fit both. Below this many GB per GPU the stream count is capped at 2, the value
+// auto mode picks on the 23 GB cards. At or above it auto mode is left alone: 4 L40S GPUs finished at 704 GB.
+def bwaStreamsAutoGbPerGpu() {
+    176
+}
+
+def bwaStreams(Map opts) {
+    if (opts.low_memory) return null
+    def mode = opts.streams_mode ?: 'automatic'
+    if (mode == 'parabricks') return null
+    if (mode == 'manual') {
+        if (!opts.nstreams) error "fq2bam_bwa_streams is 'manual' but fq2bam_bwa_nstreams is not set"
+        return opts.nstreams.toString().toInteger()
+    }
+    def perGpu = (opts.memory_gb as double) / Math.max(1, opts.num_gpus as int)
+    perGpu < bwaStreamsAutoGbPerGpu() ? 2 : null
 }
 
 def fq2bamPartResources(Map meta, Object gpus, Object memory_gb) {
